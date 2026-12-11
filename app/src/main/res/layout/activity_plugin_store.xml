@@ -1,0 +1,200 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 社区插件中心（v1.2.117）：实时 npm 搜索 + 一键安装。
+     结构与扩展中心一致（顶栏 + ScrollView），保证可滚动、风格统一。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="?android:attr/colorBackground">
+
+    <!-- 顶部栏：返回箭头 + 标题 -->
+    <com.google.android.material.appbar.MaterialToolbar
+        android:id="@+id/toolbar"
+        android:layout_width="match_parent"
+        android:layout_height="?attr/actionBarSize"
+        app:navigationIcon="@drawable/ic_back"
+        app:navigationIconTint="?attr/colorOnSurface"
+        app:title="@string/plugin_center_title"
+        app:titleTextAppearance="?attr/textAppearanceHeadlineSmall"
+        app:titleTextColor="?attr/colorOnSurface" />
+
+    <!-- v1.4.27：应急总开关生效期间的常驻提示。点一下直接恢复（不弹二次确认：
+         文案本身已经写清动作，且此时用户多半正被坏插件卡着，越少点击越好）。 -->
+    <TextView
+        android:id="@+id/tvKillBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="48dp"
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="10dp"
+        android:text="@string/plugin_kill_banner"
+        android:textColor="?attr/dshWarning"
+        android:textSize="12sp"
+        android:background="?android:attr/selectableItemBackground"
+        android:visibility="gone" />
+
+    <!-- v1.4.21：双标签（市场 / 已安装）+ 排序 + 检查更新。
+         参考 DSHA 的插件中心形态。 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:orientation="horizontal"
+        android:paddingHorizontal="20dp"
+        android:gravity="center_vertical">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnTabMarket"
+            style="@style/Md3ButtonText"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:minWidth="0dp"
+            android:textAllCaps="false"
+            android:gravity="center"
+            android:paddingHorizontal="12dp"
+            android:text="@string/plugin_tab_market"
+            android:textColor="?attr/dshAccent"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:clickable="true"
+            android:focusable="true" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnTabInstalled"
+            style="@style/Md3ButtonText"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:minWidth="0dp"
+            android:textAllCaps="false"
+            android:gravity="center"
+            android:paddingHorizontal="12dp"
+            android:text="@string/plugin_tab_installed"
+            android:textColor="?attr/dshTextMuted"
+            android:textSize="14sp"
+            android:clickable="true"
+            android:focusable="true" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSort"
+            style="@style/Md3ButtonText"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:minWidth="0dp"
+            android:textAllCaps="false"
+            android:gravity="center"
+            android:paddingHorizontal="10dp"
+            android:text="@string/plugin_sort_title"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="12sp"
+            android:clickable="true"
+            android:focusable="true" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCheckUpdates"
+            style="@style/Md3ButtonText"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:minWidth="0dp"
+            android:textAllCaps="false"
+            android:gravity="center"
+            android:paddingHorizontal="10dp"
+            android:text="@string/plugin_check_updates"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="12sp"
+            android:clickable="true"
+            android:focusable="true" />
+    </LinearLayout>
+
+    <!-- v1.4.18：平板横屏下限宽居中（搜索行 + 副标题 + 列表一起收窄） -->
+    <app.dsh.mobile.MaxWidthLinearLayout
+        android:id="@+id/pluginStoreBody"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_gravity="center_horizontal"
+        android:orientation="vertical">
+
+    <!-- Material 3 搜索输入；清除按钮保留原 ID 和原点击逻辑。 -->
+    <FrameLayout
+        android:id="@+id/searchRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="20dp"
+        android:paddingBottom="10dp">
+
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/plugin_search_hint"
+            app:startIconDrawable="@drawable/ic_search">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etSearch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingEnd="@dimen/md3_topbar_height"
+                android:singleLine="true"
+                android:imeOptions="actionSearch" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnClear"
+            style="@style/Widget.Material3.Button.IconButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="4dp"
+            android:contentDescription="@string/plugin_search_clear"
+            android:visibility="gone"
+            app:icon="@drawable/ic_close" />
+    </FrameLayout>
+
+    <!-- v1.4.24：分类筛选（dsh-market 目录的 23 个分类，横向滚动） -->
+    <HorizontalScrollView
+        android:id="@+id/categoryBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="20dp"
+        android:paddingBottom="8dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/categoryChips"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
+    <TextView
+        android:id="@+id/tvSubtitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="24dp"
+        android:paddingBottom="6dp"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:textSize="12sp" />
+
+    <!-- 结果列表（可滚动）。id 供增量渲染监听「滚到底 → 继续追加」。 -->
+    <ScrollView
+        android:id="@+id/listScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:id="@+id/listContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="16dp"
+            android:paddingBottom="24dp" />
+    </ScrollView>
+    </app.dsh.mobile.MaxWidthLinearLayout>
+</LinearLayout>
