@@ -22,6 +22,9 @@ class DshApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 内置 WebView 渲染内核：必须早于任何 WebView 实例化与任何后续初始化，
+        // 否则 framework 已经绑定系统 provider，替换会被拒绝。
+        BundledWebViewKernel.install(this)
         // 动态取色：官方推荐在 Application 里注册一次，由 ActivityLifecycleCallbacks
         // 在 onActivityPreCreated 阶段套用主题覆盖层。
         // https://developer.android.com/develop/ui/views/theming/dynamic-colors

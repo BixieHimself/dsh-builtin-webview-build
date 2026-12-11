@@ -1,0 +1,95 @@
+name: build-bundled-webview
+
+# 临时构建：把 WebView 内核 APK 在 runner 上下载并塞进 assets，
+# 再编译出内置渲染引擎的 debug 包，发布成可直接点击下载的 release。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bundled-webview
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      NDK_VERSION: "26.1.10909125"
+      CMAKE_VERSION: "3.22.1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 释放磁盘
+        run: |
+          NDK_ROOT=/usr/local/lib/android/sdk/ndk
+          if [ -d "$NDK_ROOT/$NDK_VERSION" ]; then
+            sudo find "$NDK_ROOT" -mindepth 1 -maxdepth 1 ! -name "$NDK_VERSION" -exec rm -rf {} + || true
+          fi
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          df -h / | tail -1
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: 预装 SDK 组件
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKM" ] || SDKM="$(command -v sdkmanager)"
+          yes | "$SDKM" --install "platforms;android-36" >/dev/null 2>&1 || true
+          for PKG in "cmake;$CMAKE_VERSION" "ndk;$NDK_VERSION"; do
+            for i in 1 2 3; do
+              if "$SDKM" --install "$PKG" >/tmp/sdk.log 2>&1; then break; fi
+              echo "retry $PKG ($i)"; tail -20 /tmp/sdk.log; sleep 15
+            done
+          done
+          ls "$ANDROID_HOME/cmake/$CMAKE_VERSION/bin/cmake" "$ANDROID_HOME/ndk/$NDK_VERSION/source.properties"
+
+      - name: 下载内置 WebView 内核 122.0.6261.64
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets
+          URL="https://github.com/JonaNorman/WebViewPackage/releases/download/google/122.0.6261.64_min26_arm32%2B64.apk"
+          curl -fL --retry 4 --retry-delay 10 --connect-timeout 30 \
+            -o app/src/main/assets/webview-kernel.apk "$URL"
+          SZ=$(stat -c%s app/src/main/assets/webview-kernel.apk)
+          echo "kernel apk: $SZ bytes"
+          test "$SZ" -gt 200000000
+          sha256sum app/src/main/assets/webview-kernel.apk
+
+      - name: 编译 APK
+        run: |
+          set -euo pipefail
+          gradle -p . assembleDebug -Pabi=arm64-v8a -Ppackage=noruntime --stacktrace 2>&1 | tee build.log
+          cp app/build/outputs/apk/debug/app-debug.apk dsh-bundled-webview.apk
+          ls -lh dsh-bundled-webview.apk
+          unzip -l dsh-bundled-webview.apk | grep -E "webview-kernel|classes.*dex" | head -10
+
+      - name: 发布可下载 release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: bundled-webview
+          name: 内置 WebView 内核版
+          body: |
+            基于上游 main 的源码，改为内置 WebView 渲染内核。
+            内核 Chromium 122.0.6261.64，由 runner 构建时下载并打包进 assets。
+            仅 arm64-v8a / noruntime 形态。
+          files: dsh-bundled-webview.apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dsh-bundled-webview
+          path: |
+            dsh-bundled-webview.apk
+            build.log
+          if-no-files-found: ignore
