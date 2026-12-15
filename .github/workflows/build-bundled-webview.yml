@@ -110,6 +110,18 @@ jobs:
           ls -lh dsh-full-webview122.apk
           unzip -l dsh-full-webview122.apk | grep -E "webview-kernel|runtime.zip|MANIFEST.json" | head -10
 
+      - name: 清理同名旧资产
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ID=$(gh api "repos/${{ github.repository }}/releases/tags/bundled-webview-full" \
+                --jq '.assets[] | select(.name=="dsh-full-webview122.apk") | .id' 2>/dev/null || true)
+          if [ -n "$ID" ]; then
+            echo "deleting stale asset $ID"
+            gh api -X DELETE "repos/${{ github.repository }}/releases/assets/$ID"
+          fi
+
       - name: 发布可下载 release
         uses: softprops/action-gh-release@v2
         with:

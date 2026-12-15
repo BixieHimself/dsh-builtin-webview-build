@@ -67,6 +67,14 @@ class MainActivity : ThemedActivity() {
     private lateinit var statusBar: TextView
     private var urlLoaded = false
 
+    /** 上一次实际导航的 WebUI 地址（带 token）。引擎重启后 token 会变，必须重新导航。 */
+    private var loadedUrl: String? = null
+
+    /** 主文档加载失败后的自动重载次数与调度器：白屏不能是终态。 */
+    private var pageRetryCount = 0
+    private val pageRetryHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val pageRetryRunnable = Runnable { retryPageLoad() }
+
     /**
      * WebView 预热已发起（v1.6.0）。
      *
@@ -1076,7 +1084,21 @@ runCatching { (application as DshApp).supervisor.webUrl() }
                 BootTrace.noteWebViewLoaded(this@MainActivity)
                 webPageReady = view === webView && url != null && url == currentMainUrl &&
                     !mainFrameFailed
-                dismissSplash()
+                if (webPageReady) {
+                    cancelBlankPageRecovery()
+                    dismissSplash()
+                } else {
+                    // 主文档 FAIL / HTTP 错误 / 停在旧 token 页时，旧实现照样收遮罩，
+                    // 用户看到的就是「引擎已就绪 + 一整块白」。不能让白屏成为终态：
+                    // 给出可见反馈，并用当前（可能已轮换的）token 地址自动重载。
+                    logWebView(
+                        "blank page after finish: url=$url mainFrameFailed=$mainFrameFailed " +
+                            "currentMainUrl=$currentMainUrl"
+                    )
+                    runCatching { statusBar.text = getString(R.string.status_page_reload) }
+                    scheduleBlankPageRecovery()
+                    dismissSplash()
+                }
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -3356,13 +3378,16 @@ runCatching { (application as DshApp).supervisor.webUrl() }
                     val u = (application as DshApp).supervisor.webUrl()
                     if (u.isNotEmpty()) openInExternalBrowser(u)
                 }
-                if (!urlLoaded) {
-                    urlLoaded = true
-                    // v1.4.46（安全审查 H2）：拿不到带 token 的地址时**不加载**，
-                    // 否则可能把 WebView 指向占了 3080 的第三方页面。
-                    val u = (application as DshApp).supervisor.webUrl()
-                    if (u.isNotEmpty()) loadLocalUrl(u) else urlLoaded = false
-                }
+                // 引擎每次重启都会换 token；旧地址会 401 或停在空白页，
+                // 所以不只看「加载过没」，还要比对当前地址是否已变。
+                val u = (application as DshApp).supervisor.webUrl()
+                if (u.isNotEmpty()) {
+                    if (!urlLoaded || loadedUrl != u) {
+                        urlLoaded = true
+                        loadedUrl = u
+                        loadLocalUrl(u)
+                    }
+                } else urlLoaded = false   // v1.4.46（安全审查 H2）：拿不到带 token 的地址时不加载
                 state.recoveredPlugin?.let { getString(R.string.status_plugin_recovered, it) }
                     ?: state.degraded?.let {
                         getString(R.string.status_degraded, it.missingServices.size)
@@ -3375,11 +3400,14 @@ runCatching { (application as DshApp).supervisor.webUrl() }
                     val u = (application as DshApp).supervisor.webUrl()
                     if (u.isNotEmpty()) openInExternalBrowser(u)
                 }
-                if (!urlLoaded) {
-                    urlLoaded = true
-                    val u = (application as DshApp).supervisor.webUrl()
-                    if (u.isNotEmpty()) loadLocalUrl(u) else urlLoaded = false
-                }
+                val u = (application as DshApp).supervisor.webUrl()
+                if (u.isNotEmpty()) {
+                    if (!urlLoaded || loadedUrl != u) {
+                        urlLoaded = true
+                        loadedUrl = u
+                        loadLocalUrl(u)
+                    }
+                } else urlLoaded = false
                 state.recoveredPlugin?.let { getString(R.string.status_plugin_recovered, it) }
                     ?: state.degraded?.let {
                         getString(R.string.status_degraded, it.missingServices.size)
@@ -4134,6 +4162,7 @@ runCatching { (application as DshApp).supervisor.webUrl() }
     }
 
     override fun onDestroy() {
+        cancelBlankPageRecovery()
         bottomMenu?.dismiss()
         bottomMenu = null
         // 注意：引擎由前台服务持有，Activity 销毁不影响后台任务。
@@ -4293,6 +4322,7 @@ runCatching { (application as DshApp).supervisor.webUrl() }
             }.getOrNull()
             if (!target.isNullOrBlank()) {
                 urlLoaded = false   // 交给 Healthy/加载流程统一处理
+                loadedUrl = target
                 webView.loadUrl(target)
             } else {
                 // 引擎还没就绪：同样先预热，别让 Chromium 再冷启一次。
@@ -4304,6 +4334,45 @@ runCatching { (application as DshApp).supervisor.webUrl() }
             logWebView("webview recovery failed: ${it.message} — recreating activity")
             runCatching { recreate() }
         }
+    }
+
+    // ==================== 白屏自愈（引擎就绪但页面没出来） ====================
+    //
+    // 症状：状态栏显示「引擎已就绪」，下方一整块白。self-check 全 OK，
+    // 说明引擎与运行时都健康，问题只在渲染层：主文档 401/失败、token 轮换后
+    // 停在旧地址、或 Chromium 页面加载完却没画出来。
+    // 旧实现在 onPageFinished 里无条件 dismissSplash()，白屏就成了终态。
+
+    private fun scheduleBlankPageRecovery() {
+        if (pageRetryCount >= PAGE_RETRY_LIMIT) {
+            logWebView("blank page: retry limit reached, stop auto reload")
+            return
+        }
+        pageRetryHandler.removeCallbacks(pageRetryRunnable)
+        pageRetryHandler.postDelayed(pageRetryRunnable, 1_200L)
+    }
+
+    private fun cancelBlankPageRecovery() {
+        pageRetryHandler.removeCallbacks(pageRetryRunnable)
+        pageRetryCount = 0
+    }
+
+    /** 用当前 Healthy 的 token 地址重新导航；引擎刚重启时地址可能还没就绪。 */
+    private fun retryPageLoad() {
+        if (!::webView.isInitialized) return
+        val u = runCatching { (application as DshApp).supervisor.webUrl() }.getOrNull().orEmpty()
+        if (u.isEmpty()) {
+            pageRetryCount++
+            logWebView("blank page reload: engine url pending ($pageRetryCount/$PAGE_RETRY_LIMIT)")
+            scheduleBlankPageRecovery()
+            return
+        }
+        pageRetryCount++
+        urlLoaded = true
+        loadedUrl = u
+        logWebView("blank page reload ($pageRetryCount/$PAGE_RETRY_LIMIT)")
+        runCatching { webView.loadUrl(u) }
+            .onFailure { logWebView("blank page reload failed: ${it.message}") }
     }
 
     /** WebView 诊断日志（写 logcat + engine.log，用户可导出） */
@@ -4403,6 +4472,9 @@ runCatching { (application as DshApp).supervisor.webUrl() }
         private const val HANG_PROBE_TIMEOUT_MS = 3_000L
         /** 连续失败几次判定卡死（3 次 ≈ 45s 无响应，足够排除偶发抖动） */
         private const val HANG_FAIL_LIMIT = 3
+
+        /** 主文档失败后的自动重载次数上限，避免引擎真挂掉时无限刷 loadUrl */
+        private const val PAGE_RETRY_LIMIT = 6
 
         /**
          * 探测「设备上有没有浏览器」用的占位地址（v1.6.8）。
